@@ -17,12 +17,19 @@ import requests
 from bs4 import BeautifulSoup
 from pydantic import ConfigDict, field_validator
 from soar_sdk.abstract import SOARClient
-from soar_sdk.action_results import ActionOutput, ActionResult, OutputField
+from soar_sdk.action_results import (
+    ActionOutput,
+    ActionResult,
+    MakeRequestOutput,
+    OutputField,
+)
 from soar_sdk.app import App
 from soar_sdk.asset import AssetField, BaseAsset
 from soar_sdk.exceptions import ActionFailure
 from soar_sdk.logging import info
-from soar_sdk.params import Param, Params
+from soar_sdk.params import MakeRequestParams, Param, Params
+
+from .api_request import request_wigle
 
 
 MAX_COMMERCIAL_PAGE_SIZE = 1000
@@ -270,6 +277,32 @@ def lookup_network(params: LookupNetworkParams, soar: SOARClient, asset: Asset):
         )
     )
     return output
+
+
+class WiGLERequestParams(MakeRequestParams):
+    http_method: str = Param(description="HTTP method", value_list=["GET"])
+    endpoint: str = Param(
+        description="Supported relative WiGLE API path, such as /api/v2/network/detail"
+    )
+    headers: str = Param(
+        description='Optional JSON object with the Accept header, such as {"Accept":"application/json"}',
+        required=False,
+    )
+    body: str = Param(description="Leave empty for GET requests", required=False)
+    timeout: int = Param(
+        description="Timeout in seconds, from 1 to 120 (default 30)", required=False
+    )
+    verify_ssl: bool = Param(
+        description="TLS certificate verification must be enabled",
+        default=True,
+        required=False,
+    )
+
+
+@app.make_request()
+def make_request(params: WiGLERequestParams, asset: Asset) -> MakeRequestOutput:
+    """Send an authenticated GET to a supported WiGLE API endpoint."""
+    return request_wigle(params, (asset.api_name, asset.api_token))
 
 
 if __name__ == "__main__":

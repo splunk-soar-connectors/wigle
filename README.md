@@ -8,6 +8,20 @@ Minimum Product Version: 7.0.0
 
 This app integrates with the WiGLE service to implement investigative actions
 
+### Make request
+
+Use this action to make authenticated GET requests against the supported WiGLE API endpoints with the asset's API Name and API Token. Supply the relative API path in `endpoint` and the query separately in `query_parameters` as a JSON object or a URL query string. For example, use `/api/v2/network/search` with `{"ssid":"Example","resultsPerPage":1}`. The action returns the HTTP status and JSON response body.
+
+Supported paths include:
+
+- Network searches, details, and geocoding under `/api/v2/network`.
+- Bluetooth search and detail under `/api/v2/bluetooth`.
+- Cellular search and MCC/MNC codes under `/api/v2/cell`.
+- Country, region, site, and general statistics under `/api/v2/stats`.
+- `/api/v3/density/wifi`, `/api/v3/cellChannel/{type}`, and Wi-Fi, Bluetooth, and cellular detail paths under `/api/v3/detail`.
+
+Replace path placeholders with actual values. TLS verification is required. Leave the request body empty. The action sets `Accept: application/json` and uses the asset credentials. The default timeout is 30 seconds and accepts values from 1 to 120 seconds. Responses are limited to 5 MiB.
+
 ### Configuration variables
 
 This table lists the configuration variables required to operate WiGLE. These variables are specified when configuring a WiGLE asset in Splunk SOAR.
@@ -20,7 +34,8 @@ VARIABLE | REQUIRED | TYPE | DESCRIPTION
 ### Supported Actions
 
 [test connectivity](#action-test-connectivity) - test connectivity <br>
-[lookup network](#action-lookup-network) - Get info about a WiFi SSID
+[lookup network](#action-lookup-network) - Get info about a WiFi SSID <br>
+[make request](#action-make-request) - Send an authenticated GET to a supported WiGLE API endpoint.
 
 ## action: 'test connectivity'
 
@@ -99,6 +114,45 @@ action_result.summary.last | numeric | | 5 |
 action_result.summary.next_page_token | string | `page token` | 85872166 |
 action_result.summary.result_count | numeric | | 5 |
 action_result.summary.total_results | numeric | | 5 |
+summary.total_objects | numeric | | 1 |
+summary.total_objects_successful | numeric | | 1 |
+
+## action: 'make request'
+
+Send an authenticated GET to a supported WiGLE API endpoint.
+
+Type: **generic** <br>
+Read only: **False**
+
+'make request' action for the app. Used to handle arbitrary HTTP requests with the app's asset
+
+#### Action Parameters
+
+PARAMETER | REQUIRED | DESCRIPTION | TYPE | CONTAINS
+--------- | -------- | ----------- | ---- | --------
+**http_method** | required | HTTP method | string | |
+**endpoint** | required | Supported relative WiGLE API path, such as /api/v2/network/detail | string | |
+**headers** | optional | Optional JSON object with the Accept header, such as {"Accept":"application/json"} | string | |
+**query_parameters** | optional | Parameters to append to the URL (JSON object or query string). An example is ?key=value&key2=value2 | string | |
+**body** | optional | Leave empty for GET requests | string | |
+**timeout** | optional | Timeout in seconds, from 1 to 120 (default 30) | numeric | |
+**verify_ssl** | optional | TLS certificate verification must be enabled | boolean | |
+
+#### Action Output
+
+DATA PATH | TYPE | CONTAINS | EXAMPLE VALUES
+--------- | ---- | -------- | --------------
+action_result.status | string | | success failure |
+action_result.message | string | | |
+action_result.parameter.http_method | string | | |
+action_result.parameter.endpoint | string | | |
+action_result.parameter.headers | string | | |
+action_result.parameter.query_parameters | string | | |
+action_result.parameter.body | string | | |
+action_result.parameter.timeout | numeric | | |
+action_result.parameter.verify_ssl | boolean | | |
+action_result.data.\*.status_code | numeric | | 200 404 500 |
+action_result.data.\*.response_body | string | | {"key": "value"} |
 summary.total_objects | numeric | | 1 |
 summary.total_objects_successful | numeric | | 1 |
 

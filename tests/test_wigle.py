@@ -19,6 +19,7 @@ import requests
 from soar_sdk import logging as sdk_logging
 from soar_sdk.exceptions import ActionFailure
 
+from src import api_request
 from src import app as module
 
 
@@ -349,3 +350,131 @@ def test_sdk_failed_lookup_keeps_legacy_summary(asset, request_mock, monkeypatch
     assert result.get_summary() == {"total_results": 0}
     assert result.get_param() == {"name": "Example", "max_results": 100}
     assert result.get_message() == "Server returned Failure. Message: denied"
+
+
+@pytest.mark.parametrize(
+    "endpoint, query, expected_query",
+    [
+        (
+            "/api/v2/network/detail",
+            '{"netid":"00:11:22:33:44:55"}',
+            {"netid": "00:11:22:33:44:55"},
+        ),
+        (
+            "/api/v2/bluetooth/search",
+            "?ssid=a%2Bb&ssid=z&resultsPerPage=1",
+            [("ssid", "a+b"), ("ssid", "z"), ("resultsPerPage", "1")],
+        ),
+        ("/api/v3/detail/wifi/00:11:22:33:44:55", None, None),
+    ],
+)
+def test_sdk_make_request(
+    asset, request_mock, monkeypatch, endpoint, query, expected_query
+):
+    monkeypatch.setattr(module.app, "_asset", asset, raising=False)
+    body = {"results": [{"netid": "00:11:22:33:44:55"}]}
+    vendor_response = response(body)
+    vendor_response._content_consumed = True
+    request_mock.return_value = vendor_response
+    params = module.WiGLERequestParams(
+        endpoint=endpoint,
+        http_method="GET",
+        headers='{"accept":"application/json"}',
+        timeout=12,
+        **({"query_parameters": query} if query is not None else {}),
+    )
+
+    assert module.make_request(params) is True
+    result = module.app.actions_manager.get_results()[-1]
+    assert result.get_data() == [
+        {"status_code": 200, "response_body": json.dumps(body)}
+    ]
+    request_mock.assert_called_once_with(
+        "https://api.wigle.net" + endpoint,
+        auth=("example-name", "example-token"),
+        headers={"Accept": "application/json"},
+        params=expected_query,
+        timeout=12,
+        allow_redirects=False,
+        stream=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides, message",
+    [
+        (
+            {"endpoint": "https://api.wigle.net/api/v2/network/detail"},
+            "relative WiGLE API path",
+        ),
+        (
+            {"endpoint": "//other.example/api/v2/network/detail"},
+            "relative WiGLE API path",
+        ),
+        ({"endpoint": "/api/v3/detail/wifi/%2e%2e"}, "relative WiGLE API path"),
+        ({"endpoint": "/api/v2/profile/apiToken"}, "relative WiGLE API path"),
+        ({"http_method": "POST"}, "supports GET only"),
+        ({"body": "{}"}, "do not accept a body"),
+        ({"verify_ssl": False}, "require TLS"),
+        ({"headers": '{"Authorization":"masked"}'}, "Only the Accept"),
+        ({"timeout": 0}, "timeout must be"),
+        ({"query_parameters": '{"ssid":{"value":"Example"}}'}, "lists of scalars"),
+    ],
+)
+def test_make_request_rejects_unsupported_inputs(
+    asset, request_mock, overrides, message
+):
+    params = module.WiGLERequestParams(
+        **({"endpoint": "/api/v2/network/search", "http_method": "GET"} | overrides)
+    )
+    with pytest.raises(ActionFailure, match=message):
+        module.make_request.__wrapped__(params, asset)
+    request_mock.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "body, status, content_type, message",
+    [
+        ("redirect", 302, "text/plain", "returned HTTP 302"),
+        (
+            {"message": "vendor-private-detail"},
+            429,
+            "application/json",
+            "returned HTTP 429",
+        ),
+        (
+            {"success": False, "message": "vendor-private-detail"},
+            200,
+            "application/json",
+            "unsuccessful request",
+        ),
+        ("not JSON", 200, "text/html", "valid JSON"),
+    ],
+)
+def test_make_request_reports_vendor_failure(
+    asset, request_mock, monkeypatch, body, status, content_type, message
+):
+    monkeypatch.setattr(module.app, "_asset", asset, raising=False)
+    vendor_response = response(body, status=status, content_type=content_type)
+    vendor_response._content_consumed = True
+    request_mock.return_value = vendor_response
+    params = module.WiGLERequestParams(
+        endpoint="/api/v2/network/search", http_method="GET"
+    )
+
+    assert module.make_request(params) is False
+    result = module.app.actions_manager.get_results()[-1]
+    assert message in result.get_message()
+    assert "vendor-private-detail" not in result.get_message()
+
+
+def test_make_request_limits_response_body(asset, request_mock, monkeypatch):
+    monkeypatch.setattr(api_request, "MAX_RESPONSE_BYTES", 8)
+    vendor_response = response({"results": []})
+    vendor_response._content_consumed = True
+    request_mock.return_value = vendor_response
+    params = module.WiGLERequestParams(
+        endpoint="/api/v2/network/search", http_method="GET"
+    )
+    with pytest.raises(ActionFailure, match="response exceeds"):
+        module.make_request.__wrapped__(params, asset)
