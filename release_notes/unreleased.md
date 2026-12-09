@@ -6,3 +6,4 @@
 * Network lookup rejects `max_results` outside 1 to 1000 before making a request. Standard API accounts are limited to 100 results per page.
 * A WiGLE search response with no body now fails. If an otherwise readable lookup page contains invalid rows, the action fails and retains the valid rows and page summary.
 * Added the `make request` action for supported WiGLE network, Bluetooth, cellular, density, and aggregate statistics endpoints.
+* Exposed the `frequency` and `rcois` lookup network output fields in the Visual Playbook Editor datapath picker.

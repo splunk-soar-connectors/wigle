@@ -194,6 +194,8 @@ class LookupNetworkOutput(VendorOutput):
     type: str = OutputField(example_values=["infra"])
     userfound: bool = OutputField(example_values=[True, False])
     wep: str = OutputField(example_values=["2"])
+    frequency: int | None = OutputField(example_values=[2412])
+    rcois: str | None = OutputField(example_values=["506F9A"])
 
 
 class LookupNetworkSummary(VendorOutput):

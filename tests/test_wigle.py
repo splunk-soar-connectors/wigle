@@ -242,14 +242,17 @@ def test_invalid_basic_auth_credentials_fail_without_traceback(
     send.assert_not_called()
 
 
-def test_sdk_decorated_lookup(asset, request_mock, monkeypatch):
+@pytest.mark.parametrize(
+    "radio_fields",
+    [{}, {"frequency": 2412, "rcois": "506F9A"}, {"frequency": None, "rcois": None}],
+)
+def test_sdk_decorated_lookup(asset, request_mock, monkeypatch, radio_fields):
     monkeypatch.setattr(module.app, "_asset", asset, raising=False)
-    request_mock.return_value = response(
-        {"results": [{"ssid": "Example"}], "resultCount": 1}
-    )
+    row = {"ssid": "Example", **radio_fields}
+    request_mock.return_value = response({"results": [row], "resultCount": 1})
     assert module.lookup_network(module.LookupNetworkParams(name="Example")) is True
     result = module.app.actions_manager.get_results()[-1]
-    assert result.get_data() == [{"ssid": "Example"}]
+    assert result.get_data() == [row]
     assert result.get_summary() == {"total_results": 0, "result_count": 1}
 
 

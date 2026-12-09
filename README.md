@@ -109,6 +109,8 @@ action_result.data.\*.trilong | numeric | | 37.41586685 |
 action_result.data.\*.type | string | | infra |
 action_result.data.\*.userfound | boolean | | True False |
 action_result.data.\*.wep | string | | 2 |
+action_result.data.\*.frequency | numeric | | 2412 |
+action_result.data.\*.rcois | string | | 506F9A |
 action_result.summary.first | numeric | | 1 |
 action_result.summary.last | numeric | | 5 |
 action_result.summary.next_page_token | string | `page token` | 85872166 |
