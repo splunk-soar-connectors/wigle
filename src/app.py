@@ -55,6 +55,11 @@ def search_network(asset: Asset, params: dict) -> dict:
             params=params,
             timeout=30,
         )
+    except UnicodeEncodeError:
+        raise ActionFailure(
+            "WiGLE API Name or API Token contains characters unsupported by HTTP Basic authentication. "
+            "Copy the original credentials from WiGLE and update the asset."
+        ) from None
     except requests.RequestException as exc:
         raise ActionFailure(f"Error Connecting to server. Details: {exc!s}") from exc
 
@@ -98,7 +103,9 @@ def search_network(asset: Asset, params: dict) -> dict:
         )
     if not response.text:
         if response.status_code == 200:
-            return {}
+            raise ActionFailure(
+                "WiGLE returned HTTP 200 without a network search response"
+            )
         raise ActionFailure("Empty response and no information in the header")
     raise ActionFailure(
         f"Can't process response from server. Status Code: {response.status_code} Data from server: {response.text}"
@@ -223,9 +230,7 @@ def lookup_network(params: LookupNetworkParams, soar: SOARClient, asset: Asset):
         return failed_lookup(params, exc.message)
 
     results = response.get("results", [])
-    if not isinstance(results, list) or any(
-        not isinstance(item, dict) for item in results
-    ):
+    if not isinstance(results, list):
         return failed_lookup(
             params, "Invalid WiGLE response: results must be an array of objects"
         )
@@ -243,6 +248,20 @@ def lookup_network(params: LookupNetworkParams, soar: SOARClient, asset: Asset):
     ]:
         if source in response:
             summary[target] = response[source]
+    output = [
+        LookupNetworkOutput.model_construct(**item)
+        for item in results
+        if isinstance(item, dict)
+    ]
+    if len(output) != len(results):
+        result = failed_lookup(
+            params, "Invalid WiGLE response: results must be an array of objects"
+        )
+        result.set_summary(summary)
+        for item in output:
+            result.add_data(item.model_dump(by_alias=True))
+        return result
+
     soar.set_summary(LookupNetworkSummary.model_construct(**summary))
     soar.set_message(
         ", ".join(
@@ -250,7 +269,7 @@ def lookup_network(params: LookupNetworkParams, soar: SOARClient, asset: Asset):
             for key, value in summary.items()
         )
     )
-    return [LookupNetworkOutput.model_construct(**item) for item in results]
+    return output
 
 
 if __name__ == "__main__":

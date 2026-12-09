@@ -83,13 +83,18 @@ def test_lookup_replays_documented_cursor(
 ):
     monkeypatch.setattr(module.app, "_asset", asset, raising=False)
     cursor = "opaque+/="
-    request_mock.return_value = response({"searchAfter": cursor, **extra_cursor})
+    first_row = {"ssid": "Example", "netid": "00:11:22:33:44:01"}
+    request_mock.return_value = response(
+        {"results": [first_row], "searchAfter": cursor, **extra_cursor}
+    )
     assert module.lookup_network(module.LookupNetworkParams(name="Example")) is True
     result = module.app.actions_manager.get_results()[-1]
     next_token = result.get_summary()["next_page_token"]
     assert next_token == cursor
+    assert result.get_data() == [first_row]
 
-    request_mock.return_value = response({"results": []})
+    second_row = {"ssid": "Example", "netid": "00:11:22:33:44:02"}
+    request_mock.return_value = response({"results": [second_row]})
     assert (
         module.lookup_network(
             module.LookupNetworkParams(name="Example", page_token=next_token)
@@ -97,6 +102,9 @@ def test_lookup_replays_documented_cursor(
         is True
     )
     assert request_mock.call_args.kwargs["params"]["searchAfter"] == cursor
+    result = module.app.actions_manager.get_results()[-1]
+    assert result.get_data() == [second_row]
+    assert "next_page_token" not in result.get_summary()
 
 
 def test_lookup_accepts_legacy_numeric_cursor(asset, request_mock):
@@ -179,15 +187,58 @@ def test_invalid_json(asset, request_mock):
         module.search_network(asset, {})
 
 
-def test_empty_ok(asset, request_mock):
+def test_empty_response_fails_actions(asset, request_mock, monkeypatch):
+    monkeypatch.setattr(module.app, "_asset", asset, raising=False)
+    progress = Mock()
+    monkeypatch.setattr(module, "info", progress)
     request_mock.return_value = response("", 200, "text/plain")
-    assert module.search_network(asset, {}) == {}
+
+    assert module.test_connectivity({}) is False
+    assert progress.call_args.args == ("Test Connectivity Failed",)
+    connectivity = module.app.actions_manager.get_results()[-1]
+    assert "HTTP 200 without a network search response" in connectivity.get_message()
+
+    assert module.lookup_network(module.LookupNetworkParams(name="Example")) is False
+    lookup = module.app.actions_manager.get_results()[-1]
+    assert "HTTP 200 without a network search response" in lookup.get_message()
+    assert lookup.get_summary() == {"total_results": 0}
 
 
 def test_transport_failure(asset, request_mock):
     request_mock.side_effect = requests.Timeout("timed out")
     with pytest.raises(ActionFailure, match="Error Connecting to server"):
         module.search_network(asset, {})
+
+
+@pytest.mark.parametrize("credential_field", ["api_name", "api_token"])
+def test_invalid_basic_auth_credentials_fail_without_traceback(
+    asset, monkeypatch, credential_field
+):
+    setattr(asset, credential_field, "mock-credential\u200b")
+    monkeypatch.setattr(module.app, "_asset", asset, raising=False)
+    progress = Mock()
+    monkeypatch.setattr(module, "info", progress)
+    send = Mock(side_effect=AssertionError("Invalid credentials must not be sent"))
+    monkeypatch.setattr(requests.Session, "send", send)
+
+    assert module.test_connectivity({}) is False
+    assert progress.call_args.args == ("Test Connectivity Failed",)
+    connectivity = module.app.actions_manager.get_results()[-1]
+    assert (
+        "characters unsupported by HTTP Basic authentication"
+        in connectivity.get_message()
+    )
+    assert "mock-credential" not in connectivity.get_message()
+    assert "Traceback" not in connectivity.get_message()
+
+    assert module.lookup_network(module.LookupNetworkParams(name="Example")) is False
+    lookup = module.app.actions_manager.get_results()[-1]
+    assert "characters unsupported by HTTP Basic authentication" in lookup.get_message()
+    assert "mock-credential" not in lookup.get_message()
+    assert "Traceback" not in lookup.get_message()
+    assert lookup.get_param() == {"name": "Example", "max_results": 100}
+    assert lookup.get_summary() == {"total_results": 0}
+    send.assert_not_called()
 
 
 def test_sdk_decorated_lookup(asset, request_mock, monkeypatch):
@@ -251,9 +302,7 @@ def test_lookup_rejects_invalid_page_sizes(asset, request_mock, page_size):
     request_mock.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "results", [{"ssid": "Example"}, [{"ssid": "Example"}, "bad"], None]
-)
+@pytest.mark.parametrize("results", [{"ssid": "Example"}, None])
 def test_lookup_fails_on_malformed_results(asset, request_mock, monkeypatch, results):
     monkeypatch.setattr(module.app, "_asset", asset, raising=False)
     request_mock.return_value = response({"results": results})
@@ -267,6 +316,29 @@ def test_lookup_fails_on_malformed_results(asset, request_mock, monkeypatch, res
     assert result.get_data() == []
     assert result.get_param() == {"name": "Example", "max_results": 10}
     assert result.get_summary() == {"total_results": 0}
+
+
+def test_lookup_keeps_usable_rows_and_summary_on_partial_failure(
+    asset, request_mock, monkeypatch
+):
+    monkeypatch.setattr(module.app, "_asset", asset, raising=False)
+    first = {"ssid": "Example", "vendor_extra": [1]}
+    last = {"ssid": "Example", "city": None}
+    request_mock.return_value = response(
+        {"results": [first, "bad", last], "totalResults": 7, "searchAfter": "opaque+/="}
+    )
+    params = module.LookupNetworkParams(name="Example", max_results=3)
+
+    assert module.lookup_network(params) is False
+    result = module.app.actions_manager.get_results()[-1]
+    assert (
+        result.get_message()
+        == "Invalid WiGLE response: results must be an array of objects"
+    )
+    assert result.get_data() == [first, last]
+    assert result.get_param() == {"name": "Example", "max_results": 3}
+    assert result.get_summary() == {"total_results": 7, "next_page_token": "opaque+/="}
+    request_mock.assert_called_once()
 
 
 def test_sdk_failed_lookup_keeps_legacy_summary(asset, request_mock, monkeypatch):
