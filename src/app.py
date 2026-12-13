@@ -12,10 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import uuid
+from typing import ClassVar, Self
 
-import requests
+import httpx2
 from bs4 import BeautifulSoup
-from pydantic import ConfigDict, field_validator
+from pydantic import (
+    ConfigDict,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 from soar_sdk.abstract import SOARClient
 from soar_sdk.action_results import (
     ActionOutput,
@@ -29,7 +36,12 @@ from soar_sdk.exceptions import ActionFailure
 from soar_sdk.logging import info
 from soar_sdk.params import MakeRequestParams, Param, Params
 
-from .api_request import request_wigle
+from .api_request import (
+    WIGLE_API_ORIGIN,
+    request_wigle,
+    wigle_basic_auth,
+    wigle_tls_verification,
+)
 
 
 MAX_COMMERCIAL_PAGE_SIZE = 1000
@@ -56,18 +68,20 @@ app = App(
 
 def search_network(asset: Asset, params: dict) -> dict:
     try:
-        response = requests.get(
-            "https://api.wigle.net/api/v2/network/search",
-            auth=(asset.api_name, asset.api_token),
+        response = httpx2.get(
+            f"{WIGLE_API_ORIGIN}/api/v2/network/search",
+            auth=wigle_basic_auth(asset.api_name, asset.api_token),
             params=params,
             timeout=30,
+            follow_redirects=True,
+            verify=wigle_tls_verification(),
         )
     except UnicodeEncodeError:
         raise ActionFailure(
             "WiGLE API Name or API Token contains characters unsupported by HTTP Basic authentication. "
             "Copy the original credentials from WiGLE and update the asset."
         ) from None
-    except requests.RequestException as exc:
+    except (httpx2.RequestError, httpx2.InvalidURL, OSError) as exc:
         raise ActionFailure(f"Error Connecting to server. Details: {exc!s}") from exc
 
     content_type = response.headers.get("Content-Type", "")
@@ -294,16 +308,27 @@ class WiGLERequestParams(MakeRequestParams):
     timeout: int = Param(
         description="Timeout in seconds, from 1 to 120 (default 30)", required=False
     )
-    verify_ssl: bool = Param(
-        description="TLS certificate verification must be enabled",
-        default=True,
-        required=False,
-    )
+    # Hide the inherited SDK input. WiGLE always verifies the server certificate.
+    verify_ssl: ClassVar[bool] = True
+    _requested_verify_ssl: object = PrivateAttr(default=True)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def remember_requested_tls_verification(
+        cls, data: object, handler: ModelWrapValidatorHandler[Self]
+    ) -> Self:
+        params = handler(data)
+        # Preserve explicit requests through SDK parsing so the action can fail them.
+        if isinstance(data, dict):
+            params._requested_verify_ssl = data.get("verify_ssl", True)
+        return params
 
 
 @app.make_request()
 def make_request(params: WiGLERequestParams, asset: Asset) -> MakeRequestOutput:
     """Send an authenticated GET to a supported WiGLE API endpoint."""
+    if params._requested_verify_ssl is not True:
+        raise ActionFailure("WiGLE requests require TLS certificate verification")
     return request_wigle(params, (asset.api_name, asset.api_token))
 
 

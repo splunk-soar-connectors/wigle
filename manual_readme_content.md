@@ -10,4 +10,4 @@ Supported paths include:
 - Country, region, site, and general statistics under `/api/v2/stats`.
 - `/api/v3/density/wifi`, `/api/v3/cellChannel/{type}`, and Wi-Fi, Bluetooth, and cellular detail paths under `/api/v3/detail`.
 
-Replace path placeholders with actual values. TLS verification is required. Leave the request body empty. The action sets `Accept: application/json` and uses the asset credentials. The default timeout is 30 seconds and accepts values from 1 to 120 seconds. Responses are limited to 5 MiB.
+Replace path placeholders with actual values. TLS verification is always enabled. Leave the request body empty. The action sets `Accept: application/json` and uses the asset credentials. The default timeout is 30 seconds and accepts values from 1 to 120 seconds. Successful response bodies are limited to 5 MiB.

@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import json
+from contextlib import nullcontext
 from unittest.mock import Mock
 
+import httpx2
 import pytest
-import requests
 from soar_sdk import logging as sdk_logging
 from soar_sdk.exceptions import ActionFailure
 
@@ -31,18 +32,20 @@ def asset():
 @pytest.fixture
 def request_mock(monkeypatch):
     request = Mock()
-    monkeypatch.setattr(module.requests, "get", request)
+    monkeypatch.setattr(module.httpx2, "get", request)
     return request
 
 
+@pytest.fixture
+def stream_mock(monkeypatch):
+    stream = Mock()
+    monkeypatch.setattr(api_request.httpx2, "stream", stream)
+    return stream
+
+
 def response(body, status=200, content_type="application/json"):
-    result = requests.Response()
-    result.status_code = status
-    result.headers["Content-Type"] = content_type
-    result._content = (
-        json.dumps(body) if content_type == "application/json" else body
-    ).encode()
-    return result
+    content = json.dumps(body) if content_type == "application/json" else body
+    return httpx2.Response(status, headers={"Content-Type": content_type}, text=content)
 
 
 def test_lookup_page_and_summary(asset, request_mock):
@@ -64,9 +67,11 @@ def test_lookup_page_and_summary(asset, request_mock):
     )
     request_mock.assert_called_once_with(
         "https://api.wigle.net/api/v2/network/search",
-        auth=("example-name", "example-token"),
+        auth=(b"example-name", b"example-token"),
         params={"ssid": "Example", "resultsPerPage": 100, "searchAfter": "previous"},
         timeout=30,
+        follow_redirects=True,
+        verify=True,
     )
     assert [item.model_dump() for item in output] == [row]
     assert soar.set_summary.call_args.args[0].model_dump() == {
@@ -206,7 +211,7 @@ def test_empty_response_fails_actions(asset, request_mock, monkeypatch):
 
 
 def test_transport_failure(asset, request_mock):
-    request_mock.side_effect = requests.Timeout("timed out")
+    request_mock.side_effect = httpx2.ReadTimeout("timed out")
     with pytest.raises(ActionFailure, match="Error Connecting to server"):
         module.search_network(asset, {})
 
@@ -220,7 +225,7 @@ def test_invalid_basic_auth_credentials_fail_without_traceback(
     progress = Mock()
     monkeypatch.setattr(module, "info", progress)
     send = Mock(side_effect=AssertionError("Invalid credentials must not be sent"))
-    monkeypatch.setattr(requests.Session, "send", send)
+    monkeypatch.setattr(module.httpx2, "get", send)
 
     assert module.test_connectivity({}) is False
     assert progress.call_args.args == ("Test Connectivity Failed",)
@@ -289,10 +294,8 @@ def test_explicit_page_size_uses_integer_wire_value(asset, request_mock, maximum
         module.LookupNetworkParams(name="Example", max_results=maximum), Mock(), asset
     )
     query = request_mock.call_args.kwargs["params"]
-    prepared = requests.Request(
-        "GET", request_mock.call_args.args[0], params=query
-    ).prepare()
-    assert prepared.url.endswith(f"resultsPerPage={maximum}")
+    prepared = httpx2.Request("GET", request_mock.call_args.args[0], params=query)
+    assert prepared.url.params["resultsPerPage"] == str(maximum)
     assert isinstance(query["resultsPerPage"], int)
 
 
@@ -361,24 +364,27 @@ def test_sdk_failed_lookup_keeps_legacy_summary(asset, request_mock, monkeypatch
         (
             "/api/v2/network/detail",
             '{"netid":"00:11:22:33:44:55"}',
-            {"netid": "00:11:22:33:44:55"},
+            [("netid", "00:11:22:33:44:55")],
         ),
         (
             "/api/v2/bluetooth/search",
             "?ssid=a%2Bb&ssid=z&resultsPerPage=1",
             [("ssid", "a+b"), ("ssid", "z"), ("resultsPerPage", "1")],
         ),
+        (
+            "/api/v2/network/search",
+            '{"onlymine":true,"country":null,"resultsPerPage":1}',
+            [("onlymine", "True"), ("resultsPerPage", "1")],
+        ),
         ("/api/v3/detail/wifi/00:11:22:33:44:55", None, None),
     ],
 )
 def test_sdk_make_request(
-    asset, request_mock, monkeypatch, endpoint, query, expected_query
+    asset, stream_mock, monkeypatch, endpoint, query, expected_query
 ):
     monkeypatch.setattr(module.app, "_asset", asset, raising=False)
     body = {"results": [{"netid": "00:11:22:33:44:55"}]}
-    vendor_response = response(body)
-    vendor_response._content_consumed = True
-    request_mock.return_value = vendor_response
+    stream_mock.return_value = nullcontext(httpx2.Response(200, json=body))
     params = module.WiGLERequestParams(
         endpoint=endpoint,
         http_method="GET",
@@ -392,14 +398,15 @@ def test_sdk_make_request(
     assert result.get_data() == [
         {"status_code": 200, "response_body": json.dumps(body)}
     ]
-    request_mock.assert_called_once_with(
+    stream_mock.assert_called_once_with(
+        "GET",
         "https://api.wigle.net" + endpoint,
-        auth=("example-name", "example-token"),
+        auth=(b"example-name", b"example-token"),
         headers={"Accept": "application/json"},
         params=expected_query,
         timeout=12,
-        allow_redirects=False,
-        stream=True,
+        follow_redirects=False,
+        verify=True,
     )
 
 
@@ -417,50 +424,54 @@ def test_sdk_make_request(
         ({"endpoint": "/api/v3/detail/wifi/%2e%2e"}, "relative WiGLE API path"),
         ({"endpoint": "/api/v2/profile/apiToken"}, "relative WiGLE API path"),
         ({"http_method": "POST"}, "supports GET only"),
+        ({"verify_ssl": False}, "require TLS certificate verification"),
         ({"body": "{}"}, "do not accept a body"),
-        ({"verify_ssl": False}, "require TLS"),
         ({"headers": '{"Authorization":"masked"}'}, "Only the Accept"),
         ({"timeout": 0}, "timeout must be"),
         ({"query_parameters": '{"ssid":{"value":"Example"}}'}, "lists of scalars"),
     ],
 )
 def test_make_request_rejects_unsupported_inputs(
-    asset, request_mock, overrides, message
+    asset, stream_mock, monkeypatch, overrides, message
 ):
-    params = module.WiGLERequestParams(
-        **({"endpoint": "/api/v2/network/search", "http_method": "GET"} | overrides)
+    monkeypatch.setattr(module.app, "_asset", asset, raising=False)
+    manager = module.app.actions_manager
+    monkeypatch.setattr(manager, "get_action_identifier", lambda: "make_request")
+    result_count = len(manager.get_results())
+
+    manager.handle_action(
+        {"endpoint": "/api/v2/network/search", "http_method": "GET"} | overrides
     )
-    with pytest.raises(ActionFailure, match=message):
-        module.make_request.__wrapped__(params, asset)
-    request_mock.assert_not_called()
+
+    results = manager.get_results()
+    assert len(results) == result_count + 1
+    assert results[-1].get_status() is False
+    assert message in results[-1].get_message()
+    stream_mock.assert_not_called()
 
 
 @pytest.mark.parametrize(
-    "body, status, content_type, message",
+    "body, status, message",
     [
-        ("redirect", 302, "text/plain", "returned HTTP 302"),
         (
             {"message": "vendor-private-detail"},
             429,
-            "application/json",
             "returned HTTP 429",
         ),
         (
             {"success": False, "message": "vendor-private-detail"},
             200,
-            "application/json",
             "unsuccessful request",
         ),
-        ("not JSON", 200, "text/html", "valid JSON"),
+        ("not JSON", 200, "valid JSON"),
     ],
 )
 def test_make_request_reports_vendor_failure(
-    asset, request_mock, monkeypatch, body, status, content_type, message
+    asset, stream_mock, monkeypatch, body, status, message
 ):
     monkeypatch.setattr(module.app, "_asset", asset, raising=False)
-    vendor_response = response(body, status=status, content_type=content_type)
-    vendor_response._content_consumed = True
-    request_mock.return_value = vendor_response
+    content = json.dumps(body) if isinstance(body, dict) else body
+    stream_mock.return_value = nullcontext(httpx2.Response(status, text=content))
     params = module.WiGLERequestParams(
         endpoint="/api/v2/network/search", http_method="GET"
     )
@@ -471,13 +482,64 @@ def test_make_request_reports_vendor_failure(
     assert "vendor-private-detail" not in result.get_message()
 
 
-def test_make_request_limits_response_body(asset, request_mock, monkeypatch):
+def test_make_request_limits_response_body(asset, stream_mock, monkeypatch):
     monkeypatch.setattr(api_request, "MAX_RESPONSE_BYTES", 8)
-    vendor_response = response({"results": []})
-    vendor_response._content_consumed = True
-    request_mock.return_value = vendor_response
+    stream_mock.return_value = nullcontext(httpx2.Response(200, json={"results": []}))
     params = module.WiGLERequestParams(
         endpoint="/api/v2/network/search", http_method="GET"
     )
     with pytest.raises(ActionFailure, match="response exceeds"):
         module.make_request.__wrapped__(params, asset)
+
+
+def test_make_request_redirect_closes_without_reading_body(asset, monkeypatch):
+    class UnreadBody(httpx2.SyncByteStream):
+        def __iter__(self):
+            pytest.fail("A rejected response body was read")
+
+    redirect = httpx2.Response(
+        302,
+        headers={"Location": "/api/v2/network/detail"},
+        stream=UnreadBody(),
+    )
+    handler = Mock(return_value=redirect)
+
+    with httpx2.Client(transport=httpx2.MockTransport(handler)) as client:
+
+        def stream(method, url, *, verify, **kwargs):
+            assert verify is True
+            return client.stream(method, url, **kwargs)
+
+        monkeypatch.setattr(api_request.httpx2, "stream", stream)
+        params = module.WiGLERequestParams(
+            endpoint="/api/v2/network/search", http_method="GET"
+        )
+        with pytest.raises(ActionFailure, match="returned HTTP 302"):
+            module.make_request.__wrapped__(params, asset)
+
+    handler.assert_called_once()
+    assert redirect.is_closed
+
+
+def test_make_request_does_not_expose_tls_verification():
+    assert "verify_ssl" not in module.WiGLERequestParams._to_json_schema()
+
+
+@pytest.mark.parametrize("requests_bundle", [True, False])
+def test_lookup_honors_custom_ca_bundle(
+    asset, request_mock, monkeypatch, requests_bundle
+):
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+    monkeypatch.setenv("CURL_CA_BUNDLE", "/tmp/curl-ca.pem")
+    expected_bundle = "/tmp/curl-ca.pem"
+    if requests_bundle:
+        expected_bundle = "/tmp/requests-ca.pem"
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", expected_bundle)
+
+    create_context = Mock()
+    monkeypatch.setattr(api_request.ssl, "create_default_context", create_context)
+    request_mock.return_value = response({"results": []})
+
+    assert module.search_network(asset, {}) == {"results": []}
+    create_context.assert_called_once_with(cafile=expected_bundle)
+    assert request_mock.call_args.kwargs["verify"] is create_context.return_value

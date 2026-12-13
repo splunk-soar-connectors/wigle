@@ -13,9 +13,12 @@
 # limitations under the License.
 import json
 import re
+import ssl
+from os import getenv
+from pathlib import Path
 from urllib.parse import parse_qsl
 
-import requests
+import httpx2
 from soar_sdk.action_results import MakeRequestOutput
 from soar_sdk.exceptions import ActionFailure
 from soar_sdk.params import MakeRequestParams
@@ -48,7 +51,22 @@ READ_ENDPOINT_PATTERNS = (
 )
 
 
-def parse_query_parameters(value: str | None) -> dict | list[tuple[str, str]] | None:
+def wigle_basic_auth(api_name: str, api_token: str) -> tuple[bytes, bytes]:
+    # Preserve the Basic authentication encoding used by Requests.
+    return api_name.encode("latin-1"), api_token.encode("latin-1")
+
+
+def wigle_tls_verification() -> ssl.SSLContext | bool:
+    # Continue to honor the custom CA settings supported by Requests.
+    bundle = getenv("REQUESTS_CA_BUNDLE") or getenv("CURL_CA_BUNDLE")
+    if not bundle:
+        return True
+    if Path(bundle).is_dir():
+        return ssl.create_default_context(capath=bundle)
+    return ssl.create_default_context(cafile=bundle)
+
+
+def parse_query_parameters(value: str | None) -> list[tuple[str, str]] | None:
     if not value:
         return None
 
@@ -58,12 +76,13 @@ def parse_query_parameters(value: str | None) -> dict | list[tuple[str, str]] | 
                 value.removeprefix("?"), keep_blank_values=True, strict_parsing=True
             )
         query = json.loads(value)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ActionFailure(
             "query_parameters must be a JSON object or a URL query string"
         ) from None
 
-    for item in query.values():
+    pairs = []
+    for key, item in query.items():
         values = item if isinstance(item, list) else [item]
         if any(
             value is not None and not isinstance(value, (str, int, float, bool))
@@ -72,12 +91,14 @@ def parse_query_parameters(value: str | None) -> dict | list[tuple[str, str]] | 
             raise ActionFailure(
                 "Query parameter values must be scalars or lists of scalars"
             )
-    return query
+        # Omit nulls and preserve the scalar spelling sent by Requests.
+        pairs.extend((key, str(value)) for value in values if value is not None)
+    return pairs
 
 
-def read_json_response(response: requests.Response) -> str:
+def read_json_response(response: httpx2.Response) -> str:
     body = bytearray()
-    for chunk in response.iter_content(chunk_size=65536):
+    for chunk in response.iter_bytes(chunk_size=65536):
         body.extend(chunk)
         if len(body) > MAX_RESPONSE_BYTES:
             raise ActionFailure("WiGLE response exceeds the 5 MiB limit")
@@ -105,8 +126,6 @@ def request_wigle(
         raise ActionFailure("Use a supported relative WiGLE API path")
     if params.body:
         raise ActionFailure("WiGLE GET requests do not accept a body")
-    if params.verify_ssl is False:
-        raise ActionFailure("WiGLE requests require TLS certificate verification")
     timeout = params.timeout if params.timeout is not None else 30
     if not 1 <= timeout <= MAX_TIMEOUT:
         raise ActionFailure(f"timeout must be between 1 and {MAX_TIMEOUT} seconds")
@@ -114,7 +133,7 @@ def request_wigle(
     if params.headers:
         try:
             headers = json.loads(params.headers)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ActionFailure("headers must be a JSON object") from None
         if not isinstance(headers, dict):
             raise ActionFailure("headers must be a JSON object")
@@ -126,14 +145,15 @@ def request_wigle(
 
     query = parse_query_parameters(params.query_parameters)
     try:
-        with requests.get(
+        with httpx2.stream(
+            "GET",
             WIGLE_API_ORIGIN + endpoint,
-            auth=auth,
+            auth=wigle_basic_auth(*auth),
             headers={"Accept": "application/json"},
             params=query,
             timeout=timeout,
-            allow_redirects=False,
-            stream=True,
+            follow_redirects=False,
+            verify=wigle_tls_verification(),
         ) as response:
             if not 200 <= response.status_code < 300:
                 raise ActionFailure(f"WiGLE returned HTTP {response.status_code}")
@@ -145,5 +165,5 @@ def request_wigle(
         raise ActionFailure(
             "The WiGLE credentials or query contain unsupported characters"
         ) from None
-    except requests.RequestException:
+    except (httpx2.RequestError, httpx2.InvalidURL, OSError):
         raise ActionFailure("Could not complete the HTTPS request to WiGLE") from None

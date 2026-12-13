@@ -20,7 +20,7 @@ Supported paths include:
 - Country, region, site, and general statistics under `/api/v2/stats`.
 - `/api/v3/density/wifi`, `/api/v3/cellChannel/{type}`, and Wi-Fi, Bluetooth, and cellular detail paths under `/api/v3/detail`.
 
-Replace path placeholders with actual values. TLS verification is required. Leave the request body empty. The action sets `Accept: application/json` and uses the asset credentials. The default timeout is 30 seconds and accepts values from 1 to 120 seconds. Responses are limited to 5 MiB.
+Replace path placeholders with actual values. TLS verification is always enabled. Leave the request body empty. The action sets `Accept: application/json` and uses the asset credentials. The default timeout is 30 seconds and accepts values from 1 to 120 seconds. Successful response bodies are limited to 5 MiB.
 
 ### Configuration variables
 
@@ -138,7 +138,6 @@ PARAMETER | REQUIRED | DESCRIPTION | TYPE | CONTAINS
 **query_parameters** | optional | Parameters to append to the URL (JSON object or query string). An example is ?key=value&key2=value2 | string | |
 **body** | optional | Leave empty for GET requests | string | |
 **timeout** | optional | Timeout in seconds, from 1 to 120 (default 30) | numeric | |
-**verify_ssl** | optional | TLS certificate verification must be enabled | boolean | |
 
 #### Action Output
 
@@ -152,7 +151,6 @@ action_result.parameter.headers | string | | |
 action_result.parameter.query_parameters | string | | |
 action_result.parameter.body | string | | |
 action_result.parameter.timeout | numeric | | |
-action_result.parameter.verify_ssl | boolean | | |
 action_result.data.\*.status_code | numeric | | 200 404 500 |
 action_result.data.\*.response_body | string | | {"key": "value"} |
 summary.total_objects | numeric | | 1 |
