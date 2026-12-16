@@ -214,10 +214,12 @@ def test_upload_failures_close_files_and_return_safe_errors(http, tmp_path, fail
     "body,headers,error",
     [
         ("{", {}, "valid JSON"),
+        ('{"number":NaN}', {}, "valid JSON"),
+        ('{"number":Infinity}', {}, "valid JSON"),
         (
             {"files": {}},
             {"Content-Type": "multipart/form-data"},
-            "map field names to vault IDs",
+            "map field names to 40-character hexadecimal vault IDs",
         ),
         (
             {"files": {"file": {"path": "/tmp/not-a-vault-file"}}},
@@ -225,6 +227,11 @@ def test_upload_failures_close_files_and_return_safe_errors(http, tmp_path, fail
             "vault IDs",
         ),
         ({"files": {"file": ""}}, {"Content-Type": "multipart/form-data"}, "vault IDs"),
+        (
+            {"files": {"file": "invalid"}},
+            {"Content-Type": "multipart/form-data"},
+            "hexadecimal vault IDs",
+        ),
         (
             {"files": {"file": "a" * 40}, "data": []},
             {"Content-Type": "multipart/form-data"},
@@ -255,6 +262,34 @@ def test_invalid_write_does_not_send_or_read_vault(http, body, headers, error):
     assert error in result.get_message()
     http[1].assert_not_called()
     http[0].vault.get_attachment.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["invalid_json", "too_large", "read_timeout"])
+def test_write_preserves_acknowledgement_when_response_read_fails(
+    http, monkeypatch, failure
+):
+    class UnreadableBody(httpx2.SyncByteStream):
+        def __iter__(self):
+            raise httpx2.ReadTimeout("private-read-error")
+
+    if failure == "read_timeout":
+        http[1].return_value = httpx2.Response(201, stream=UnreadableBody())
+    else:
+        if failure == "too_large":
+            monkeypatch.setattr(make_request, "MAX_RESPONSE_BYTES", 2)
+        http[1].return_value = httpx2.Response(
+            201, content=b"bad body", headers={"Content-Type": "application/json"}
+        )
+
+    result = invoke(http, endpoint="/api/v2/network/comment", body={"comment": "test"})
+
+    assert result.get_status() is False
+    assert "HTTP 201" in result.get_message()
+    assert (
+        "Check WiGLE for the operation result before retrying" in result.get_message()
+    )
+    assert "private-read-error" not in result.get_message()
+    http[1].assert_called_once()
 
 
 @pytest.mark.parametrize(

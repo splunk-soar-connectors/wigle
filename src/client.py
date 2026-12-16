@@ -17,13 +17,23 @@ from pathlib import Path
 
 import httpx2
 from bs4 import BeautifulSoup
-from soar_sdk.auth import BasicAuth
 from soar_sdk.exceptions import ActionFailure
 
 from .asset import Asset
 
 
 WIGLE_API_ORIGIN = "https://api.wigle.net"
+
+
+def wigle_basic_auth(api_name: str, api_token: str) -> httpx2.BasicAuth:
+    # Preserve the Basic authentication bytes used by the legacy connector.
+    try:
+        return httpx2.BasicAuth(api_name.encode("latin-1"), api_token.encode("latin-1"))
+    except UnicodeEncodeError:
+        raise ActionFailure(
+            "WiGLE API Name or API Token contains characters unsupported by HTTP Basic authentication. "
+            "Copy the original credentials from WiGLE and update the asset."
+        ) from None
 
 
 def wigle_tls_verification() -> ssl.SSLContext | bool:
@@ -40,7 +50,7 @@ def search_network(asset: Asset, params: dict) -> dict:
     try:
         response = httpx2.get(
             f"{WIGLE_API_ORIGIN}/api/v2/network/search",
-            auth=BasicAuth(asset.api_name, asset.api_token),
+            auth=wigle_basic_auth(asset.api_name, asset.api_token),
             params=params,
             timeout=30,
             follow_redirects=True,

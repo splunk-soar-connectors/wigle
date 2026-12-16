@@ -12,7 +12,7 @@ This app integrates with the WiGLE service to implement investigative actions
 
 Use this action to call WiGLE API paths under `/api/v2/` or `/api/v3/` with the asset's API Name and API Token. Supply the relative path in `endpoint` and the query separately in `query_parameters`. The supported methods are GET, POST, PUT, PATCH, DELETE, HEAD, and OPTIONS; WiGLE determines which methods each endpoint accepts.
 
-The action returns `status_code` and `response_body`. Successful JSON, text (including KML), and empty responses are supported. HTTP errors and JSON responses with `success: false` fail the action.
+The action returns `status_code` and `response_body` on success. Successful JSON, text (including KML), and empty responses are supported. HTTP errors and JSON responses with `success: false` fail the action. If a write fails while reading its response, check the operation in WiGLE before retrying.
 
 #### Query parameters
 
@@ -46,9 +46,9 @@ Set `http_method` to POST, `endpoint` to `/api/v3/upload` (or `/api/v2/file/uplo
 {"files":{"file":"<vault_id>"},"data":{"donate":"true"}}
 ```
 
-`files` maps multipart field names to existing SOAR vault IDs. WiGLE expects the file in a field named `file`. The example's `donate` field applies to `/api/v2/file/upload`; omit `data` when no extra fields are needed. Each file uses its vault filename and MIME type, falling back to `application/octet-stream` when the MIME type is absent. Multiple file fields are supported by the action when the target endpoint accepts them. File paths are obtained from the vault; a local path cannot be supplied in place of a vault ID. The client generates the multipart boundary and closes opened files after the request.
+`files` maps multipart field names to existing 40-character hexadecimal SOAR vault IDs. WiGLE expects the file in a field named `file`. The example's `donate` field applies to `/api/v2/file/upload`; omit `data` when no extra fields are needed. Each file uses its vault filename and MIME type, falling back to `application/octet-stream` when the MIME type is absent. Multiple file fields are supported by the action when the target endpoint accepts them. The client generates the multipart boundary and closes opened files after the request.
 
-TLS certificate verification is always enabled, and redirects are not followed. Headers are supplied as a JSON object; `Accept` defaults to `application/json` and can be overridden. Authentication, Host, Content-Length, and Transfer-Encoding headers are managed by the client. The default timeout is 30 seconds, with an allowed range of 1–120 seconds. Successful response bodies are limited to 5 MiB.
+TLS certificate verification is always enabled, and the action rejects redirects and account credential endpoints. Headers are supplied as a JSON object; `Accept` defaults to `application/json` and can be overridden. Authentication, Host, Content-Length, and Transfer-Encoding headers are managed by the client. The default timeout is 30 seconds, with an allowed range of 1–120 seconds. Successful response bodies are limited to 5 MiB.
 
 ### Configuration variables
 
@@ -179,7 +179,7 @@ action_result.parameter.headers | string | | |
 action_result.parameter.query_parameters | string | | |
 action_result.parameter.body | string | | |
 action_result.parameter.timeout | numeric | | |
-action_result.data.\*.status_code | numeric | | 200 404 500 |
+action_result.data.\*.status_code | numeric | | 200 201 204 |
 action_result.data.\*.response_body | string | | {"key": "value"} |
 summary.total_objects | numeric | | 1 |
 summary.total_objects_successful | numeric | | 1 |

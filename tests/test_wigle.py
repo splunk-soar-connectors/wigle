@@ -19,7 +19,6 @@ from unittest.mock import ANY, Mock
 import httpx2
 import pytest
 from soar_sdk import logging as sdk_logging
-from soar_sdk.auth import BasicAuth
 from soar_sdk.exceptions import ActionFailure
 
 from src import client as wigle_client
@@ -231,22 +230,22 @@ def test_transport_failure(asset, request_mock):
 
 @pytest.mark.parametrize("action", ["connectivity", "lookup", "make_request"])
 @pytest.mark.parametrize("non_ascii", [False, True])
-def test_actions_use_sdk_basic_auth(asset, monkeypatch, action, non_ascii):
+def test_actions_preserve_legacy_basic_auth(asset, monkeypatch, action, non_ascii):
     if non_ascii:
         asset.api_name = "example-name-é"
-        asset.api_token = "example-token-密"
+        asset.api_token = "example-token-ñ"
     monkeypatch.setattr(app, "_asset", asset, raising=False)
     handler = Mock(return_value=httpx2.Response(200, json={"results": []}))
 
     with httpx2.Client(transport=httpx2.MockTransport(handler)) as client:
 
         def get(url, *, auth, verify, **kwargs):
-            assert isinstance(auth, BasicAuth)
+            assert isinstance(auth, httpx2.BasicAuth)
             assert verify is True
             return client.get(url, auth=auth, **kwargs)
 
         def stream(method, url, *, auth, verify, **kwargs):
-            assert isinstance(auth, BasicAuth)
+            assert isinstance(auth, httpx2.BasicAuth)
             assert verify is True
             return client.stream(method, url, auth=auth, **kwargs)
 
@@ -267,10 +266,24 @@ def test_actions_use_sdk_basic_auth(asset, monkeypatch, action, non_ascii):
 
     handler.assert_called_once()
     sent = handler.call_args.args[0]
-    expected = base64.b64encode(f"{asset.api_name}:{asset.api_token}".encode()).decode(
-        "ascii"
-    )
+    expected = base64.b64encode(
+        f"{asset.api_name}:{asset.api_token}".encode("latin-1")
+    ).decode("ascii")
     assert sent.headers["Authorization"] == f"Basic {expected}"
+
+
+def test_invalid_credentials_fail_before_legacy_action_request(
+    asset, request_mock, monkeypatch
+):
+    asset.api_token = "synthetic-密"
+    monkeypatch.setattr(app, "_asset", asset, raising=False)
+
+    assert connectivity_action({}) is False
+    assert lookup_action(lookup_network.LookupNetworkParams(name="Example")) is False
+    for result in app.actions_manager.get_results()[-2:]:
+        assert "unsupported by HTTP Basic authentication" in result.get_message()
+        assert "synthetic" not in result.get_message()
+    request_mock.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -480,6 +493,7 @@ def test_sdk_make_request(
             "relative WiGLE API path",
         ),
         ({"endpoint": "/api/v3/detail/wifi/%2e%2e"}, "relative WiGLE API path"),
+        ({"endpoint": "/api/v2/profile/apiToken"}, "credential endpoints"),
         ({"http_method": "TRACE"}, "Unsupported HTTP method"),
         ({"verify_ssl": False}, "require TLS certificate verification"),
         ({"body": "{}"}, "do not accept a body"),
