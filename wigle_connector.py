@@ -24,7 +24,6 @@ from bs4 import BeautifulSoup
 from phantom.action_result import ActionResult
 from phantom.base_connector import BaseConnector
 
-
 DEFAULT_REQUEST_TIMEOUT = 30
 
 
@@ -78,7 +77,7 @@ class WigleConnector(BaseConnector):
     def _process_json_response(self, r, action_result):
         # The server returns a text with the content type set to JSON
 
-        if 400 <= r.status_code:
+        if r.status_code >= 400:
             message = "Error from server. Status Code: {} Data from server: {}".format(
                 r.status_code, r.text.replace("{", "{{").replace("}", "}}")
             )
