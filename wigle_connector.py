@@ -46,7 +46,12 @@ class WigleConnector(BaseConnector):
         if response.status_code == 200:
             return RetVal(phantom.APP_SUCCESS, {})
 
-        return RetVal(action_result.set_status(phantom.APP_ERROR, "Empty response and no information in the header"), None)
+        return RetVal(
+            action_result.set_status(
+                phantom.APP_ERROR, "Empty response and no information in the header"
+            ),
+            None,
+        )
 
     def _process_html_response(self, response, action_result):
         # An html response, treat it like an error
@@ -84,7 +89,12 @@ class WigleConnector(BaseConnector):
         try:
             resp_json = r.json()
         except Exception as e:
-            return RetVal(action_result.set_status(phantom.APP_ERROR, f"Unable to parse JSON response. Error: {e!s}"), None)
+            return RetVal(
+                action_result.set_status(
+                    phantom.APP_ERROR, f"Unable to parse JSON response. Error: {e!s}"
+                ),
+                None,
+            )
 
         if not isinstance(resp_json, dict):
             message = f"Unexpected JSON response from server: expected an object, got {type(resp_json).__name__}"
@@ -101,7 +111,9 @@ class WigleConnector(BaseConnector):
             return RetVal(phantom.APP_SUCCESS, resp_json)
 
         # You should process the error returned in the json
-        message = "Error from server. Status Code: {} Data from server: {}".format(r.status_code, r.text.replace("{", "{{").replace("}", "}}"))
+        message = "Error from server. Status Code: {} Data from server: {}".format(
+            r.status_code, r.text.replace("{", "{{").replace("}", "}}")
+        )
 
         return RetVal(action_result.set_status(phantom.APP_ERROR, message), None)
 
@@ -136,7 +148,9 @@ class WigleConnector(BaseConnector):
 
         return RetVal(action_result.set_status(phantom.APP_ERROR, message), None)
 
-    def _make_rest_call(self, endpoint, action_result, headers=None, params=None, data=None, method="get"):
+    def _make_rest_call(
+        self, endpoint, action_result, headers=None, params=None, data=None, method="get"
+    ):
         config = self.get_config()
 
         resp_json = None
@@ -144,7 +158,9 @@ class WigleConnector(BaseConnector):
         try:
             request_func = getattr(requests, method)
         except AttributeError:
-            return RetVal(action_result.set_status(phantom.APP_ERROR, f"Invalid method: {method}"), resp_json)
+            return RetVal(
+                action_result.set_status(phantom.APP_ERROR, f"Invalid method: {method}"), resp_json
+            )
 
         # Create a URL to connect to
         url = self._base_url + endpoint
@@ -159,7 +175,12 @@ class WigleConnector(BaseConnector):
                 timeout=DEFAULT_REQUEST_TIMEOUT,
             )
         except Exception as e:
-            return RetVal(action_result.set_status(phantom.APP_ERROR, f"Error Connecting to server. Details: {e!s}"), resp_json)
+            return RetVal(
+                action_result.set_status(
+                    phantom.APP_ERROR, f"Error Connecting to server. Details: {e!s}"
+                ),
+                resp_json,
+            )
 
         return self._process_response(r, action_result)
 
@@ -171,7 +192,9 @@ class WigleConnector(BaseConnector):
         self.save_progress(f"Querying a randomly generated SSID name: {ssid} to test connectivity")
 
         # make rest call
-        ret_val, _response = self._make_rest_call("/network/search", action_result, params={"ssid": ssid, "resultsPerPage": 1})
+        ret_val, _response = self._make_rest_call(
+            "/network/search", action_result, params={"ssid": ssid, "resultsPerPage": 1}
+        )
 
         if phantom.is_fail(ret_val):
             self.save_progress("Test Connectivity Failed")
@@ -274,7 +297,9 @@ if __name__ == "__main__":
     argparser.add_argument("input_test_json", help="Input Test JSON file")
     argparser.add_argument("-u", "--username", help="username", required=False)
     argparser.add_argument("-p", "--password", help="password", required=False)
-    argparser.add_argument("-v", "--verify", action="store_true", help="verify", required=False, default=False)
+    argparser.add_argument(
+        "-v", "--verify", action="store_true", help="verify", required=False, default=False
+    )
 
     args = argparser.parse_args()
     session_id = None
