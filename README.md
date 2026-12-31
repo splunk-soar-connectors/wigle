@@ -4,7 +4,7 @@ Publisher: Splunk <br>
 Connector Version: 2.0.10 <br>
 Product Vendor: WiGLE <br>
 Product Name: WiGLE <br>
-Minimum Product Version: 4.9.39220
+Minimum Product Version: 7.0.0
 
 This app integrates with the WiGLE service to implement investigative actions
 

@@ -14,8 +14,8 @@
     "utctime_updated": "2026-08-07T19:22:10.204055Z",
     "package_name": "phantom_wigle",
     "main_module": "wigle_connector.py",
-    "min_phantom_version": "4.9.39220",
-    "python_version": "3.9, 3.13",
+    "min_phantom_version": "7.0.0",
+    "python_version": "3.13",
     "fips_compliant": true,
     "latest_tested_versions": [
         "Cloud v2.53"
@@ -356,9 +356,6 @@
             "versions": "EQ(*)"
         }
     ],
-    "pip39_dependencies": {
-        "wheel": []
-    },
     "pip313_dependencies": {
         "wheel": []
     }
