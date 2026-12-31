@@ -1,7 +1,7 @@
 # WiGLE
 
 Publisher: Splunk <br>
-Connector Version: 2.0.10 <br>
+Connector Version: 2.0.11 <br>
 Product Vendor: WiGLE <br>
 Product Name: WiGLE <br>
 Minimum Product Version: 7.0.0
