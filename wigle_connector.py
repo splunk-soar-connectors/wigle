@@ -65,7 +65,7 @@ class WigleConnector(BaseConnector):
             split_lines = error_text.split("\n")
             split_lines = [x.strip() for x in split_lines if x.strip()]
             error_text = "\n".join(split_lines)
-        except:
+        except BaseException:
             error_text = "Cannot parse error details"
 
         message = f"Status Code: {status_code}. Data from server:\n{error_text}\n"
@@ -227,22 +227,22 @@ class WigleConnector(BaseConnector):
 
         try:
             summary["next_page_token"] = response["search_after"]
-        except:
+        except BaseException:
             pass
 
         try:
             summary["first"] = response["first"]
-        except:
+        except BaseException:
             pass
 
         try:
             summary["last"] = response["last"]
-        except:
+        except BaseException:
             pass
 
         try:
             summary["result_count"] = response["resultCount"]
-        except:
+        except BaseException:
             pass
 
         results = response.get("results", [])
